@@ -53,6 +53,10 @@ class HLongPressLayout : BaseHook() {
          */
         @Volatile
         var suppressNativeMenu: Boolean = false
+
+        // 防止原生双击回调与模块手势回调重复打开评论区
+        @Volatile
+        private var lastOpenCommentAt: Long = 0L
     }
 
     private val config
@@ -164,11 +168,25 @@ class HLongPressLayout : BaseHook() {
         if (!config.isDoubleClickType)
             return
 
-        val holderRootView = view.firstParentOrNull(VideoViewHolderRootView::class.java) ?: return
         when (config.doubleClickType) {
-            1 -> onClickView(holderRootView, targetContent = Regex("评论(.*?)，按钮"))// 打开评论区
+            1 -> openCommentPanel() // 打开评论区
             2 -> {} // 点赞
         }
+    }
+
+    /**
+     * 40.6.0：双击「打开评论」不再依赖 LongPressLayout 自己统计点击次数。
+     * 原生双击入口是 BaseListFragmentPanel#LLJL(MotionEvent, IFeedViewHolder, Aweme)，
+     * 在那里吞掉原生点赞/登录提示后再调用本方法打开评论区。
+     */
+    private fun openCommentPanel() {
+        val now = System.currentTimeMillis()
+        if (now - lastOpenCommentAt < 1000L)
+            return
+
+        lastOpenCommentAt = now
+        val root = activeActivity?.window?.decorView as? ViewGroup ?: return
+        onClickView(root, targetContent = Regex("评论(.*?)，按钮"))
     }
 
     private fun onLongPress(view: View, event: MotionEvent) {
@@ -615,9 +633,32 @@ class HLongPressLayout : BaseHook() {
                 }
         }
 
-        // 40.6.0：双击点赞由 ViewHolder#handleDoubleClick(Aweme) 分发到
-        // DataCenter 的 handle_double_click 事件，再由 VideoDiggView 执行点赞。
-        // 双击模式为「打开评论」时直接吞掉该分发，避免同时触发点赞。
+        // 40.6.0：双击点赞/未登录提示的入口是
+        // BaseListFragmentPanel#LLJL(MotionEvent, IFeedViewHolder, Aweme)。
+        // 双击模式为「打开评论」时直接吞掉原生逻辑，并打开评论区。
+        runCatching {
+            lparam.hookClass("com.ss.android.ugc.aweme.feed.panel.BaseListFragmentPanel")
+                .methodAllByParamTypes(
+                    MotionEvent::class.java,
+                    findClass("com.ss.android.ugc.aweme.feed.adapter.IFeedViewHolder"),
+                    Aweme::class.java,
+                ) {
+                    onBefore {
+                        if (!config.isDoubleClickType)
+                            return@onBefore
+
+                        if (config.doubleClickType != 1)
+                            return@onBefore
+
+                        setResultVoid()
+                        openCommentPanel()
+                    }
+                }
+        }.onFailure {
+            XplerLog.e(it)
+        }
+
+        // 兜底：其他入口直接调用 ViewHolder#handleDoubleClick 时也不要点赞
         listOf(
             "com.ss.android.ugc.aweme.feed.adapter.VideoViewHolder",
             "com.ss.android.ugc.aweme.feed.adapter.FeedImageViewHolder",
