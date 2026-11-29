@@ -3,7 +3,6 @@ package io.github.fplus.core.hook
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
-import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -17,6 +16,7 @@ import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.view.children
 import androidx.core.view.isVisible
 import androidx.core.view.updatePaddingRelative
+import androidx.fragment.app.Fragment
 import com.freegang.extension.asOrNull
 import com.freegang.extension.dip2px
 import com.freegang.extension.findField
@@ -24,6 +24,7 @@ import com.freegang.extension.findFieldGetValue
 import com.freegang.extension.findMethodInvoke
 import com.freegang.extension.firstParentOrNull
 import com.freegang.extension.forEachChild
+import com.freegang.extension.forEachWhereChild
 import com.freegang.extension.getBrotherViewAt
 import com.freegang.extension.postRunning
 import com.freegang.extension.setLayoutWidth
@@ -40,7 +41,6 @@ import io.github.xpler.core.XplerLog
 import io.github.xpler.core.entity.NoneHook
 import io.github.xpler.core.hookBlockRunning
 import io.github.xpler.core.proxy.MethodParam
-import io.github.xpler.loader.hostClassloader
 
 class HVideoViewHolder : BaseHook() {
     companion object {
@@ -142,22 +142,47 @@ class HVideoViewHolder : BaseHook() {
     }
 
     private fun getFeedRightScaleView(params: MethodParam): FeedRightScaleView? {
-        val views = params.thisObject?.findField {
-            type(View::class.java, true)
-        }?.getValues(params.thisObject)
-        return views?.firstOrNull { it is FeedRightScaleView }?.asOrNull()
-    }
+        val thisObject = params.thisObject
 
-    private fun getFragment(params: MethodParam): Any? {
-        return params.thisObject?.findFieldGetValue<Any> {
-            type(hostClassloader!!.loadClass("androidx.fragment.app.Fragment"))
+        val fromField = runCatching {
+            thisObject?.findField {
+                type(View::class.java, true)
+            }?.getValues(thisObject)?.firstOrNull { it is FeedRightScaleView }
+        }.getOrNull() as? FeedRightScaleView
+        if (fromField != null)
+            return fromField
+
+        // 40.6.0 兜底：直接在当前 item 容器里查找右侧控件栏
+        val container = getWidgetContainer(params) ?: return null
+        var found: FeedRightScaleView? = null
+        container.forEachWhereChild { view ->
+            if (view is FeedRightScaleView) {
+                found = view
+                true
+            } else {
+                false
+            }
         }
+        return found
     }
 
     private fun getFragmentType(params: MethodParam): String {
-        val fragment = getFragment(params)
-        val arguments = fragment?.findMethodInvoke<Bundle> { name("getArguments") }
-        return arguments?.getString("com.ss.android.ugc.aweme.intent.extra.EVENT_TYPE") ?: ""
+        val thisObject = params.thisObject ?: return ""
+
+        val fragments = runCatching {
+            thisObject.findField {
+                type(Fragment::class.java, true)
+            }.getValues(thisObject).filterIsInstance<Fragment>()
+        }.getOrNull() ?: return ""
+
+        fragments.forEach { fragment ->
+            val type = runCatching {
+                fragment.arguments?.getString("com.ss.android.ugc.aweme.intent.extra.EVENT_TYPE")
+            }.getOrNull()
+            if (!type.isNullOrEmpty())
+                return type
+        }
+        return ""
     }
 
     private fun changeFeedRightScaleView(params: MethodParam) {
@@ -213,9 +238,10 @@ class HVideoViewHolder : BaseHook() {
         if (!config.addAutoPlayButton)
             return
 
-        if (!getFragmentType(params).startsWith("homepage_hot"))
+        // 40.6.0：部分场景取不到 Fragment 参数，此时不再强制校验页面类型
+        val fragmentType = getFragmentType(params)
+        if (fragmentType.isNotEmpty() && !fragmentType.startsWith("homepage_hot"))
             return
-
         val view = getFeedRightScaleView(params) ?: return
 
         val isAdded = view.children.firstOrNull()?.tag == "AutoPlay"
