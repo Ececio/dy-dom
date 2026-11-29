@@ -51,8 +51,7 @@ object DexkitBuilder {
     var chatListRecalledHintClazz: Class<*>? = null
     var restartUtilsClazz: Class<*>? = null
     var longPressEventClazz: Class<*>? = null
-    var doubleClickEventClazz: Class<*>? = null
-    var autoPlayControllerClazz: Class<*>? = null
+    var autoPlayHelperClazz: Class<*>? = null
 
     var videoViewHolderClazz: Class<*>? = null
 
@@ -384,48 +383,36 @@ object DexkitBuilder {
             }
             longPressEventClazz = longPressEvent.instance("longPressEvent")
 
-            val doubleClickEvent = bridge.findClass {
-                matcher {
-                    fieldCount(1)
-                    methods {
-                        add {
-                            paramTypes = listOf("boolean")
+            // 40.6.0: the double-click gesture class no longer exists, so the
+            // native double-click like is suppressed in HLongPressLayout via
+            // VideoViewHolder/FeedImageViewHolder#handleDoubleClick(Aweme).
+
+            // 40.6.0 auto-play toggle helper: a class with static
+            // (Context) -> boolean / (Context) -> Boolean methods and both
+            // "swipe" and "normal" scene strings. The native long-press panel
+            // uses the same helper, so the injected button behaves natively.
+            val autoPlayHelper = runCatching {
+                bridge.findClass {
+                    matcher {
+                        methods {
+                            add {
+                                paramTypes = listOf("android.content.Context")
+                                returnType = "boolean"
+                            }
+                            add {
+                                paramTypes = listOf("android.content.Context")
+                                returnType = "java.lang.Boolean"
+                            }
                         }
-                        add {
-                            paramTypes = listOf(
-                                "android.view.View",
-                                "android.view.MotionEvent",
-                                "android.view.MotionEvent",
-                                "android.view.MotionEvent",
-                            )
+
+                        usingStrings {
+                            add("swipe")
+                            add("normal")
                         }
                     }
                 }
-            }
-            doubleClickEventClazz = doubleClickEvent.instance("doubleClickEvent")
-
-            val autoPlayController = bridge.findClass {
-                matcher {
-                    fields {
-                        add {
-                            type = "com.ss.android.ugc.aweme.kiwi.viewmodel.QLiveData"
-                        }
-                    }
-
-                    methods {
-                        add {
-                            returnType = "com.ss.android.ugc.aweme.kiwi.viewmodel.QLiveData"
-                        }
-                    }
-
-                    usingStrings {
-                        add("normal")
-                        add("swipe")
-                        add("auto_play_key")
-                    }
-                }
-            }
-            autoPlayControllerClazz = autoPlayController.instance("autoPlayController")
+            }.getOrNull()
+            autoPlayHelperClazz = autoPlayHelper.instance("autoPlayHelper")
 
             val videoViewHolder = bridge.findClass {
                 matcher {
@@ -545,9 +532,8 @@ object DexkitBuilder {
         chatListRecalledHintClazz = classCache.getStringOrDefault("chatListRecalledHint").loadOrFindClass()
         restartUtilsClazz = classCache.getStringOrDefault("restartUtils").loadOrFindClass()
         longPressEventClazz = classCache.getStringOrDefault("longPressEvent").loadOrFindClass()
-        doubleClickEventClazz = classCache.getStringOrDefault("doubleClickEvent").loadOrFindClass()
         videoViewHolderClazz = classCache.getStringOrDefault("videoViewHolder").loadOrFindClass()
-        autoPlayControllerClazz = classCache.getStringOrDefault("autoPlayController").loadOrFindClass()
+        autoPlayHelperClazz = classCache.getStringOrDefault("autoPlayHelper").loadOrFindClass()
         livePhotoClazz = classCache.getStringOrDefault("livePhoto").loadOrFindClass()
         tabLandingClazz = classCache.getStringOrDefault("tabLanding").loadOrFindClass()
         feedAvatarPresenterClazz = classCache.getStringOrDefault("feedAvatarPresenter").loadOrFindClass()

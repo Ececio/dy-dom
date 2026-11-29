@@ -615,23 +615,27 @@ class HLongPressLayout : BaseHook() {
                 }
         }
 
-        // 双击点赞事件拦截
-        DexkitBuilder.doubleClickEventClazz?.also {
-            lparam.hookClass(it)
-                .methodAllByParamTypes(
-                    View::class.java,
-                    MotionEvent::class.java,
-                    MotionEvent::class.java,
-                    MotionEvent::class.java,
-                ) {
-                    onBefore {
-                        if (!config.isDoubleClickType)
-                            return@onBefore
+        // 40.6.0：双击点赞由 ViewHolder#handleDoubleClick(Aweme) 分发到
+        // DataCenter 的 handle_double_click 事件，再由 VideoDiggView 执行点赞。
+        // 双击模式为「打开评论」时直接吞掉该分发，避免同时触发点赞。
+        listOf(
+            "com.ss.android.ugc.aweme.feed.adapter.VideoViewHolder",
+            "com.ss.android.ugc.aweme.feed.adapter.FeedImageViewHolder",
+        ).forEach { className ->
+            runCatching {
+                lparam.hookClass(className)
+                    .method("handleDoubleClick", Aweme::class.java) {
+                        onBefore {
+                            if (!config.isDoubleClickType)
+                                return@onBefore
 
-                        if (config.doubleClickType == 1)
-                            setResultVoid()
+                            if (config.doubleClickType == 1)
+                                setResultVoid()
+                        }
                     }
-                }
+            }.onFailure {
+                XplerLog.e(it)
+            }
         }
     }
 }
